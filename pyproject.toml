@@ -1,0 +1,50 @@
+[project]
+name = "h3-test"
+version = "0.1.0"
+description = "Тестовое задание"
+readme = "README.md"
+authors = [
+    { name = "Bogdan Objilean", email = "bodea0001@gmail.com" }
+]
+requires-python = ">=3.14"
+dependencies = [
+    "fastapi>=0.141.1",
+    "granian[uvloop]>=2.8.2",
+    "h3>=4.5.0",
+    "pydantic-settings>=2.15.0",
+    "shapely>=2.1.2",
+]
+
+[project.scripts]
+h3-test = "h3_test:main"
+
+[dependency-groups]
+dev = [
+    "basedpyright>=1.39.10",
+    "granian[reload]>=2.8.2",
+    "pre-commit>=4.6.2",
+    "pytest>=9.1.1",
+    "ruff>=0.16.4",
+]
+
+[tool.basedpyright]
+pythonVersion = "3.14"
+typeCheckingMode = "basic"
+defineConstant = { DEBUG = true }
+
+reportMissingImports = "error"
+reportMissingTypeStubs = false
+reportUnknownMemberType = false
+reportUnknownParameterType = false
+reportUnknownVariableType = false
+reportUnknownArgumentType = false
+reportAny = false
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+ignore = ["I001"]
+
+[tool.ruff.lint.isort]
+lines-after-imports = 2
