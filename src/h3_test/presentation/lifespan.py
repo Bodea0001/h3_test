@@ -1,4 +1,4 @@
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,7 +8,7 @@ from domain.dataset import H3Dataset
 
 
 @asynccontextmanager
-async def application_lifespan(app: FastAPI) -> AsyncIterator[None]:
+async def application_lifespan(app: FastAPI) -> AsyncGenerator[None]:
     config = settings.dataset
     app.state.dataset = H3Dataset(
         latitude=config.latitude,
