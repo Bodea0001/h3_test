@@ -1,17 +1,13 @@
-from typing import NamedTuple
+from math import floor
 from statistics import median
 from collections.abc import Generator, Iterable
 
 import h3
+import h3.api.basic_int as h3_int
 from simplekml import Kml
 from shapely.geometry import Polygon, shape, mapping
 
 import exceptions as app_exc
-
-
-class LevelAggregationKey(NamedTuple):
-    index: str
-    cell_id: int
 
 
 class H3Dataset:
@@ -51,57 +47,60 @@ class H3Dataset:
         kml = Kml()
 
         for index in bbox_indexes:
-            boundary = [(long, lat) for lat, long in h3.cell_to_boundary(index)]
+            boundary = [(long, lat) for lat, long in h3_int.cell_to_boundary(index)]
             boundary.append(boundary[0])
             kml.newpolygon(name=index, outerboundaryis=boundary)
 
         return kml.kml(format=False)
 
-    def get_data_by_indexes(self, indexes: Iterable[str]) -> list[tuple[str, int, int]]:
-        return [
-            (index, self._data[index][0], self._data[index][1])
-            for index in indexes
-            if index in self._data
-        ]
+    def get_data_by_indexes(self, indexes: Iterable[int]) -> list[tuple[str, int, int]]:
+        return [self._data[index] for index in indexes if index in self._data]
 
     def _calculate_avg(self) -> dict[int, list[tuple[str, int, int]]]:
-        result = {}
+        result = {self._resolution: list(self._data.values())}
 
-        for resolution in range(self._resolution):
-            resolution_data: dict[LevelAggregationKey, list[int]] = {}
+        child_group: dict[int, dict[int, list[int]]] = {}
+        for index, (index_str, level, cell_id) in self._data.items():
+            child_group[index] = {cell_id: [level]}
 
-            for index in self._data:
-                child_level, child_cell_id = self._data[index]
-                parent_index = h3.cell_to_parent(index, resolution)
+        resolution = self._resolution - 1
+        while resolution >= 0:
+            result[resolution] = []
+            parent_group: dict[int, dict[int, list[int]]] = {}
 
-                key = LevelAggregationKey(parent_index, child_cell_id)
-                if key not in resolution_data:
-                    resolution_data[key] = []
+            for child_index, cells in child_group.items():
+                parent_index: int = h3_int.cell_to_parent(child_index, resolution)
 
-                resolution_data[key].append(child_level)
+                if parent_index not in parent_group:
+                    parent_group[parent_index] = {}
 
-            result[resolution] = [
-                (key.index, int(median(levels)), key.cell_id)
-                for key, levels in resolution_data.items()
-            ]
+                for cell_id, levels in cells.items():
+                    if cell_id not in parent_group[parent_index]:
+                        parent_group[parent_index][cell_id] = []
+                    parent_group[parent_index][cell_id].extend(levels)
 
-        result[self._resolution] = [
-            (index, values[0], values[1]) for index, values in self._data.items()
-        ]
+            for index, cells in parent_group.items():
+                index_str = h3.int_to_str(index)
+
+                for cell_id, levels in cells.items():
+                    result[resolution].append((index_str, floor(median(levels)), cell_id))
+
+            child_group = parent_group
+            resolution -= 1
 
         return result
 
-    def _get_bbox_indexes(self, points: list[tuple[float, float]]) -> set[str]:
+    def _get_bbox_indexes(self, points: list[tuple[float, float]]) -> set[int]:
         border = self._make_border(points)
         limited_border = border.intersection(self._bbox_limit)
         if limited_border.is_empty:
             return set()
 
         limited_border_geo = mapping(limited_border)
-        h3_shape = h3.geo_to_h3shape(limited_border_geo)
+        h3_shape = h3_int.geo_to_h3shape(limited_border_geo)
 
         border_indexes = set(
-            h3.h3shape_to_cells_experimental(h3_shape, self._resolution, contain="full")
+            h3_int.h3shape_to_cells_experimental(h3_shape, self._resolution, contain="full")
         )
         valid_indexes = border_indexes & self._data.keys()
         return valid_indexes
@@ -135,8 +134,9 @@ class H3Dataset:
 
         return polygon
 
-    def _get_child_indexes(self, parent_index: str) -> set[str]:
-        parent_resolution = h3.get_resolution(parent_index)
+    def _get_child_indexes(self, parent_index: str) -> set[int]:
+        parent_index_int = h3.str_to_int(parent_index)
+        parent_resolution = h3_int.get_resolution(parent_index_int)
 
         if parent_resolution > self._resolution:
             raise app_exc.InvalidH3Resolution(
@@ -145,12 +145,12 @@ class H3Dataset:
                 maximum=self._resolution,
             )
         if parent_resolution == self._resolution:
-            return {parent_index}
+            return {parent_index_int}
 
         child_indexes = {
             index
             for index in self._data
-            if h3.cell_to_parent(index, parent_resolution) == parent_index
+            if h3_int.cell_to_parent(index, parent_resolution) == parent_index_int
         }
 
         return child_indexes
@@ -159,47 +159,50 @@ class H3Dataset:
         indexes = set(self._data.keys())
 
         for index in self._data:
-            indexes.update(h3.grid_disk(index, 1))
+            indexes.update(h3_int.grid_disk(index, 1))
 
-        h3_shape = h3.cells_to_h3shape(indexes)
-        shapely_shape = shape(h3.h3shape_to_geo(h3_shape))
+        h3_shape = h3_int.cells_to_h3shape(indexes)
+        shapely_shape = shape(h3_int.h3shape_to_geo(h3_shape))
 
         return shapely_shape.convex_hull
 
 
 def get_h3_indexes_in_radius(
     latitude: float, longitude: float, radius: int, resolution: int
-) -> Generator[str]:
-    center_h3_index = h3.latlng_to_cell(latitude, longitude, resolution)
+) -> Generator[int]:
+    center_h3_index = h3_int.latlng_to_cell(latitude, longitude, resolution)
 
-    avg_edge_len = h3.average_hexagon_edge_length(resolution)
+    avg_edge_len = h3_int.average_hexagon_edge_length(resolution)
     steps = int(radius // avg_edge_len)
 
-    indexes = h3.grid_disk(center_h3_index, steps)
+    indexes = h3_int.grid_disk(center_h3_index, steps)
     valid_indexes = _get_valid_h3_indexes(indexes, latitude, longitude, radius)
 
     return valid_indexes
 
 
-def calculate_data(indexes: Iterable[str]) -> dict[str, tuple[int, int]]:
-    data = {index: (calculate_level(index), calculate_cell(index)) for index in indexes}
+def calculate_data(indexes: Iterable[int]) -> dict[int, tuple[str, int, int]]:
+    data = {
+        index: (h3.int_to_str(index), calculate_level(index), calculate_cell(index))
+        for index in indexes
+    }
     return data
 
 
-def calculate_level(index: str) -> int:
-    return (h3.str_to_int(index) // 512) % 74 - 120
+def calculate_level(index: int) -> int:
+    return (index // 512) % 74 - 120
 
 
-def calculate_cell(index: str) -> int:
-    return (h3.str_to_int(index) // 512) % 100 + 1
+def calculate_cell(index: int) -> int:
+    return (index // 512) % 100 + 1
 
 
 def _get_valid_h3_indexes(
-    indexes: list[str], lat: float, long: float, radius: int
-) -> Generator[str]:
+    indexes: list[int], lat: float, long: float, radius: int
+) -> Generator[int]:
     valid_indexes = (
         index
         for index in indexes
-        if h3.great_circle_distance((lat, long), h3.cell_to_latlng(index)) < radius
+        if h3_int.great_circle_distance((lat, long), h3_int.cell_to_latlng(index)) < radius
     )
     return valid_indexes
